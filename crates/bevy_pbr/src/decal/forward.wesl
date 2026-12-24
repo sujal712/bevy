@@ -35,17 +35,17 @@ fn get_forward_decal_info(in: VertexOutput) -> ForwardDecalInformation {
 
     let frag_depth = depth_ndc_to_view_z(in.position.z);
     let depth_pass_depth = depth_ndc_to_view_z(prepass_depth(in.position, 0u));
+    // Positive when the surface is behind the decal plane, negative when it's in front.
     let diff_depth = frag_depth - depth_pass_depth;
-    let diff_depth_abs = abs(diff_depth);
 
     // Apply UV parallax
     let contact_on_decal = project_onto(V * diff_depth, in.world_normal);
     let normal_depth = length(contact_on_decal);
-    let view_steepness = abs(Vt.z);
-    let delta_uv = normal_depth * Vt.xy * vec2(1.0, -1.0) / view_steepness;
+    let delta_uv = -diff_depth * Vt.xy * vec2(1.0, -1.0);
     let uv = in.uv + delta_uv;
 
-    let world_position = vec4(in.world_position.xyz + V * diff_depth_abs, in.world_position.w);
+    // Move to the surface point along the view ray. `V` points towards the camera.
+    let world_position = vec4(in.world_position.xyz - V * diff_depth, in.world_position.w);
     let alpha = saturate(1.0 - (normal_depth * inv_depth_fade_factor));
 
     return ForwardDecalInformation(world_position, uv, alpha);
