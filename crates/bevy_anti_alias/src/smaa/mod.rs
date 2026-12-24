@@ -31,6 +31,7 @@
 //! [SMAA]: https://www.iryoku.com/smaa/
 use bevy_app::{App, Plugin};
 use bevy_asset::{embedded_asset, load_embedded_asset, AssetServer, Handle};
+use bevy_camera::CompositingSpace;
 use bevy_core_pipeline::{
     schedule::{Core2d, Core2dSystems, Core3d, Core3dSystems},
     tonemapping::tonemapping,
@@ -67,7 +68,7 @@ use bevy_render::{
     },
     renderer::{RenderContext, RenderDevice, RenderQueue, ViewQuery},
     texture::{CachedTexture, GpuImage, TextureCache},
-    view::{ExtractedView, ViewTarget},
+    view::{ExtractedView, ResolvedCompositingSpace, ViewTarget},
     GpuResourceAppExt, Render, RenderApp, RenderStartup, RenderSystems,
 };
 use bevy_shader::{Shader, ShaderDefVal};
@@ -170,6 +171,16 @@ struct SmaaNeighborhoodBlendingPipeline {
     neighborhood_blending_bind_group_layout: BindGroupLayoutDescriptor,
     /// The shader asset handle.
     shader: Handle<Shader>,
+}
+
+/// A unique identifier for an SMAA edge detection pipeline.
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct SmaaEdgeDetectionPipelineKey {
+    /// The quality preset.
+    preset: SmaaPreset,
+    /// Whether the main texture holds linear colors, which edge detection
+    /// encodes to sRGB before computing luma.
+    linear_input: bool,
 }
 
 /// A unique identifier for a set of SMAA pipelines.
@@ -457,11 +468,14 @@ pub fn init_smaa_pipelines(mut commands: Commands, asset_server: Res<AssetServer
 
 // Phase 1: edge detection.
 impl SpecializedRenderPipeline for SmaaEdgeDetectionPipeline {
-    type Key = SmaaPreset;
+    type Key = SmaaEdgeDetectionPipelineKey;
 
-    fn specialize(&self, preset: Self::Key) -> RenderPipelineDescriptor {
+    fn specialize(&self, key: Self::Key) -> RenderPipelineDescriptor {
         let mut shader_defs = vec!["SMAA_EDGE_DETECTION".into()];
-        shader_defs.extend(preset.shader_defs());
+        shader_defs.extend(key.preset.shader_defs());
+        if key.linear_input {
+            shader_defs.push("SMAA_LINEAR_INPUT".into());
+        }
 
         // We mark the pixels that we touched with a 1 so that the blending
         // weight calculation (phase 2) will only consider those. This reduces
@@ -614,13 +628,25 @@ fn prepare_smaa_pipelines(
     pipeline_cache: Res<PipelineCache>,
     mut specialized_render_pipelines: ResMut<SmaaSpecializedRenderPipelines>,
     smaa_pipelines: Res<SmaaPipelines>,
-    cameras: Query<(Entity, &ExtractedView, &Smaa), With<ExtractedCamera>>,
+    cameras: Query<
+        (
+            Entity,
+            &ExtractedView,
+            &Smaa,
+            Option<&ResolvedCompositingSpace>,
+        ),
+        With<ExtractedCamera>,
+    >,
 ) {
-    for (entity, view, smaa) in &cameras {
+    for (entity, view, smaa, resolved_space) in &cameras {
         let edge_detection_pipeline_id = specialized_render_pipelines.edge_detection.specialize(
             &pipeline_cache,
             &smaa_pipelines.edge_detection,
-            smaa.preset,
+            SmaaEdgeDetectionPipelineKey {
+                preset: smaa.preset,
+                linear_input: ResolvedCompositingSpace::space(resolved_space)
+                    .is_none_or(CompositingSpace::is_linear),
+            },
         );
 
         let blending_weight_calculation_pipeline_id = specialized_render_pipelines

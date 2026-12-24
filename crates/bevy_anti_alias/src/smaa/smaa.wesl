@@ -292,6 +292,8 @@
  * That's it!
  */
 
+@if(SMAA_LINEAR_INPUT) import bevy_render::color_operations::linear_to_srgb;
+
 struct SmaaInfo {
     rt_metrics: vec4<f32>,
 }
@@ -559,8 +561,8 @@ fn neighborhood_blending_vertex_main(@builtin(vertex_index) vertex_index: u32)
 
 /// Luma Edge Detection
 ///
-/// IMPORTANT NOTICE: luma edge detection requires gamma-corrected colors, and
-/// thus 'color_texture' should be a non-sRGB texture.
+/// IMPORTANT NOTICE: luma edge detection requires gamma-corrected colors. If
+/// 'color_texture' holds linear colors, `luma` encodes them to sRGB first.
 @fragment
 fn luma_edge_detection_fragment_main(in: EdgeDetectionVaryings) -> @location(0) vec4<f32> {
     // Calculate the threshold:
@@ -568,11 +570,10 @@ fn luma_edge_detection_fragment_main(in: EdgeDetectionVaryings) -> @location(0) 
     let threshold = vec2(SMAA_THRESHOLD);
 
     // Calculate luma:
-    let weights = vec3(0.2126, 0.7152, 0.0722);
-    let L = dot(textureSample(color_texture, color_sampler, in.tex_coord).rgb, weights);
+    let L = luma(textureSample(color_texture, color_sampler, in.tex_coord).rgb);
 
-    let Lleft = dot(textureSample(color_texture, color_sampler, in.offset_0.xy).rgb, weights);
-    let Ltop  = dot(textureSample(color_texture, color_sampler, in.offset_0.zw).rgb, weights);
+    let Lleft = luma(textureSample(color_texture, color_sampler, in.offset_0.xy).rgb);
+    let Ltop  = luma(textureSample(color_texture, color_sampler, in.offset_0.zw).rgb);
 
     // We do the usual threshold:
     var delta: vec4<f32> = vec4(abs(L - vec2(Lleft, Ltop)), 0.0, 0.0);
@@ -584,16 +585,16 @@ fn luma_edge_detection_fragment_main(in: EdgeDetectionVaryings) -> @location(0) 
     }
 
     // Calculate right and bottom deltas:
-    let Lright  = dot(textureSample(color_texture, color_sampler, in.offset_1.xy).rgb, weights);
-    let Lbottom = dot(textureSample(color_texture, color_sampler, in.offset_1.zw).rgb, weights);
+    let Lright  = luma(textureSample(color_texture, color_sampler, in.offset_1.xy).rgb);
+    let Lbottom = luma(textureSample(color_texture, color_sampler, in.offset_1.zw).rgb);
     delta = vec4(delta.xy, abs(L - vec2(Lright, Lbottom)));
 
     // Calculate the maximum delta in the direct neighborhood:
     var max_delta = max(delta.xy, delta.zw);
 
     // Calculate left-left and top-top deltas:
-    let Lleftleft = dot(textureSample(color_texture, color_sampler, in.offset_2.xy).rgb, weights);
-    let Ltoptop   = dot(textureSample(color_texture, color_sampler, in.offset_2.zw).rgb, weights);
+    let Lleftleft = luma(textureSample(color_texture, color_sampler, in.offset_2.xy).rgb);
+    let Ltoptop   = luma(textureSample(color_texture, color_sampler, in.offset_2.zw).rgb);
     delta = vec4(delta.xy, abs(vec2(Lleft, Ltop) - vec2(Lleftleft, Ltoptop)));
 
     // Calculate the final maximum delta:
@@ -604,6 +605,16 @@ fn luma_edge_detection_fragment_main(in: EdgeDetectionVaryings) -> @location(0) 
     edges *= step(vec2(final_delta), SMAA_LOCAL_CONTRAST_ADAPTATION_FACTOR * delta.xy);
 
     return vec4(edges, 0.0, 1.0);
+}
+
+/// Calculates the luma of a color sample, encoding linear colors to sRGB
+/// first.
+@if(SMAA_EDGE_DETECTION)
+fn luma(color: vec3<f32>) -> f32 {
+    var rgb = color;
+    @if(SMAA_LINEAR_INPUT)
+    rgb = linear_to_srgb(rgb);
+    return dot(rgb, vec3(0.2126, 0.7152, 0.0722));
 }
 
 
